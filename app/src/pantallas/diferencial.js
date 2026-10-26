@@ -9,6 +9,8 @@
  *    cualquier cambio en una fila también la aprueba si queda completa; ↺ vuelve a la sugerencia automática.
  *    El selector de líneas del banco se abre en un modal.
  *  - Vista Reporte: mismo pintado que Reportes (vista_reporte.js), por categoría o todas juntas, exportable a PDF.
+ *  - Vista Reporte simple (v1.8): la versión corta para la gerencia (compras, ventas, diferencial y utilidad % por
+ *    motivo y en total) con las MISMAS filas, período y filtros que el reporte completo; también exportable a PDF.
  *  - Solo se guardan (pestaña DIF_BANCOS) las decisiones confirmadas o excluidas; lo demás se recalcula al abrir.
  *    Los cambios sin guardar sobreviven al bloqueo por inactividad (memoria del módulo) y se pide confirmación al salir.
  */
@@ -23,13 +25,13 @@ import { exportarPdf } from '../pdf.js';
 import { vistaReporte } from './vista_reporte.js';
 import {
   CATEGORIAS, prepararOperaciones, emparejar, derivarDeDiferenciales, movimientosSinPareja,
-  tasaBcvPara, calcularFila, reporteDiferencialBancos, normalizarClave,
+  tasaBcvPara, calcularFila, reporteDiferencialBancos, reporteSimple, normalizarClave,
 } from '../conciliacion.js';
 
 const TIPOS = ['COMPRA', 'VENTA', 'PAGO', 'EXCLUIR'];
 const RANGOS = [['mes', 'Este mes'], ['mes_anterior', 'Mes anterior'], ['trimestre', 'Trimestre'], ['anio', 'Este año'], ['todo', 'Todo']];
 const FILTROS = [['conDif', 'Con diferencial'], ['todas', 'Todas'], ['SUGERIDA', 'Sugeridas'], ['REVISAR', 'Por revisar'], ['CONFIRMADA', 'Confirmadas'], ['EXCLUIDA', 'Excluidas']];
-const VISTAS = [['conciliar', 'Conciliar'], ['reporte', 'Reporte']];
+const VISTAS = [['conciliar', 'Conciliar'], ['reporte', 'Reporte'], ['simple', 'Reporte simple']];
 const OPCIONES_EMPAREJAR = { diasTolerancia: 3, tolUsd: 0.015 };
 const DIAS = [[3, '±3 días'], [7, '±7 días'], [15, '±15 días'], [30, '±30 días'], [0, 'Todas las fechas']];
 const CLASES = { BINANCE: 'Binance', EFECTIVO: 'Efectivo $', DIFERENCIAL: 'Diferencial', OTRO: 'Otro', VECINA: 'Principal' };
@@ -628,8 +630,10 @@ export function pantallaDiferencial({ manejarError }) {
   const sinPareja = el('details.plegable');
   const chkSolo = el('input', { type: 'checkbox' });
   const zonaReporte = el('div');
+  const zonaSimple = el('div');
   // botones "?" que se reutilizan al repintar (si se recrearan, la burbuja abierta quedaría huérfana)
   const ayudaCategorias = ayuda('categoriasDiferencial'), ayudaSinPareja = ayuda('movimientosBancarios'), ayudaPdf = ayuda('exportar');
+  const ayudaSimple = ayuda('reporteSimple');
 
   const enCategoria = (f) => memoria.categoria === 'todas' || f.edicion.categoria === memoria.categoria;
   const pasaTexto = (f) => {
@@ -768,13 +772,19 @@ export function pantallaDiferencial({ manejarError }) {
   const grupoAuto = el('span.grupo-dif', {}, btnAuto, ayuda('emparejar'));
   const btnGuardar = el('button.btn.peq', { type: 'button', onClick: () => guardar() }, icono('ok'), 'Guardar');
   const btnDescartar = el('button.btn.fantasma.peq', { type: 'button', onClick: () => descartar() }, 'Descartar cambios');
-  const btnPdf = el('button.btn', { type: 'button', onClick: async () => {
-    if (!resp) return;
-    btnPdf.disabled = true; poner(btnPdf, el('span.spinner'), ' Generando PDF…');
-    try { const r = await exportarPdf(generarReporte()); toast(r && r.mensaje ? r.mensaje : 'PDF generado', r && r.ok === false ? 'aviso' : 'ok', 4000); }
-    catch (e) { manejarError(e); }
-    finally { btnPdf.disabled = false; poner(btnPdf, icono('copiar'), 'Exportar a PDF'); }
-  } }, icono('copiar'), 'Exportar a PDF');
+  /** Botón "Exportar a PDF" del reporte que arma `generar` (el completo o el simple). */
+  const botonPdf = (generar) => {
+    const b = el('button.btn', { type: 'button', onClick: async () => {
+      if (!resp) return;
+      b.disabled = true; poner(b, el('span.spinner'), ' Generando PDF…');
+      try { const r = await exportarPdf(generar()); toast(r && r.mensaje ? r.mensaje : 'PDF generado', r && r.ok === false ? 'aviso' : 'ok', 4000); }
+      catch (e) { manejarError(e); }
+      finally { b.disabled = false; poner(b, icono('copiar'), 'Exportar a PDF'); }
+    } }, icono('copiar'), 'Exportar a PDF');
+    return b;
+  };
+  const btnPdf = botonPdf(() => generarReporte());
+  const btnPdfSimple = botonPdf(() => generarSimple());
 
   const pintarResumen = () => {
     const enCat = vivas().filter(enCategoria);
@@ -839,29 +849,41 @@ export function pantallaDiferencial({ manejarError }) {
   };
   sinPareja.addEventListener('toggle', () => { memoria.verSinPareja = sinPareja.open; if (sinPareja.open) pintarSinPareja(); });
 
-  /** Filas en la forma que espera reporteDiferencialBancos (con la categoría y el estado que ve el usuario). */
-  const generarReporte = () => {
+  /**
+   * Filas en la forma que esperan reporteDiferencialBancos y reporteSimple (con la categoría y el estado que ve el
+   * usuario) y los argumentos comunes: los dos reportes salen exactamente de los mismos datos y filtros.
+   */
+  const argumentosReporte = () => {
     const r = rangoDatos();
     const lista = vivas().filter(enCategoria).map(f => {
       const estadoFila = estadoDe(f), motivo = motivoDe(f);
       const decision = Object.assign(decisionDe(f), { estado: estadoFila, motivo, confianza: confianzaDe(f) });
       return { op: opDe(f), decision, calculo: f.calc || {}, estado: estadoFila, categoria: f.edicion.categoria, sugerencia: f.sugerencia, motivo };
     });
-    return reporteDiferencialBancos(lista, r.desde || '', r.hasta || '', {
+    return [lista, r.desde || '', r.hasta || '', {
       soloConfirmadas: memoria.soloConfirmadas, categoria: memoria.categoria, cartera: estado.cartera,
       libro: resp && resp.libro, resumenPartidas: resp && resp.resumenPartidas, tasas,
-    });
+    }];
   };
-  chkSolo.addEventListener('change', () => { memoria.soloConfirmadas = chkSolo.checked; pintarReporte(); });
+  const generarReporte = () => reporteDiferencialBancos(...argumentosReporte());
+  const generarSimple = () => reporteSimple(...argumentosReporte());
+  chkSolo.addEventListener('change', () => { memoria.soloConfirmadas = chkSolo.checked; if (memoria.vista === 'simple') pintarSimple(); else pintarReporte(); });
+  const interruptorSolo = () => el('label.interruptor', {}, chkSolo, el('span', {}, 'Solo confirmadas'),
+    el('span.mini', {}, memoria.soloConfirmadas ? '· sin las sugerencias automáticas' : '· incluye también las sugerencias automáticas de confianza alta y media'));
   const pintarReporte = () => {
     chkSolo.checked = memoria.soloConfirmadas;
     let nodos;
     try { nodos = vistaReporte(generarReporte(), [btnPdf, ayudaPdf]); }
     catch (e) { manejarError(e); nodos = [el('div.vacio', {}, 'No se pudo armar el reporte.')]; }
-    poner(zonaReporte, chipsCategoria,
-      el('label.interruptor', {}, chkSolo, el('span', {}, 'Solo confirmadas'),
-        el('span.mini', {}, memoria.soloConfirmadas ? '· sin las sugerencias automáticas' : '· incluye también las sugerencias automáticas de confianza alta y media')),
-      nodos);
+    poner(zonaReporte, chipsCategoria, interruptorSolo(), nodos);
+  };
+  /** Reporte simple para la gerencia: mismos chips de categoría e interruptor que el completo. */
+  const pintarSimple = () => {
+    chkSolo.checked = memoria.soloConfirmadas;
+    let nodos;
+    try { nodos = vistaReporte(generarSimple(), [btnPdfSimple, ayudaSimple]); }
+    catch (e) { manejarError(e); nodos = [el('div.vacio', {}, 'No se pudo armar el reporte simple.')]; }
+    poner(zonaSimple, chipsCategoria, interruptorSolo(), nodos);
   };
 
   const zonaConciliar = el('div', {},
@@ -895,6 +917,7 @@ export function pantallaDiferencial({ manejarError }) {
     if (errorLibro) { poner(zona, vistaError(errorLibro)); return; }
     if (!resp) { poner(zona, leyendo ? cargando('Leyendo el libro de bancos…') : el('div.vacio', {}, 'Pulsa «Leer bancos» para traer los movimientos del libro de bancos.')); return; }
     if (memoria.vista === 'reporte') { poner(zona, zonaReporte); pintarReporte(); return; }
+    if (memoria.vista === 'simple') { poner(zona, zonaSimple); pintarSimple(); return; }
     zonaConciliar.prepend(chipsCategoria);
     busq.value = memoria.texto;
     sinPareja.open = memoria.verSinPareja;

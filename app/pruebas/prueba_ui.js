@@ -160,6 +160,15 @@ async function main() {
   await clicTexto('Exportar a PDF');
   await esperarHasta(async () => pdfDif().length > 0, 20000); await esperar(500);
   if (!pdfDif().length) errores.push('Diferencial: no se generó el PDF'); else console.log('PDF diferencial:', pdfDif()[0], fs.statSync(path.join(CAPTURAS, pdfDif()[0])).size, 'bytes');
+  // Reporte simple para la gerencia (v1.8): mismos datos, una tabla por motivo y su PDF
+  await clicTexto('Reporte simple'); await esperar(800); await foto('29-diferencial-reporte-simple');
+  const txtSimple = await texto();
+  if (!/Utilidad general/i.test(txtSimple) || !/Por motivo/i.test(txtSimple)) errores.push('Diferencial: no se pintó el reporte simple');
+  console.log('reporte simple: ' + await js(`[...document.querySelectorAll('.tarjeta.resaltada .dato')].map(d => d.innerText.replace(/\\s+/g, ' ')).join(' | ')`));
+  const pdfSimple = () => fs.readdirSync(CAPTURAS).filter(f => /^USDT-diferencial-simple.*\.pdf$/.test(f));
+  await clicTexto('Exportar a PDF');
+  await esperarHasta(async () => pdfSimple().length > 0, 20000); await esperar(500);
+  if (!pdfSimple().length) errores.push('Diferencial: no se generó el PDF del reporte simple'); else console.log('PDF reporte simple:', pdfSimple()[0], fs.statSync(path.join(CAPTURAS, pdfSimple()[0])).size, 'bytes');
   // Ayuda: burbuja al pasar el mouse y ventana al hacer clic
   await clicTexto('Inicio'); await esperar(800);
   await js(`(function(){const b=document.querySelector('.btn-ayuda'); b.dispatchEvent(new MouseEvent('mouseenter',{bubbles:true})); return true;})()`);

@@ -8,6 +8,7 @@
  *   const sug = emparejar(ops, respuesta.movimientos, { decisiones, tasas: respuesta.tasas });
  *   const calc = calcularFila(op, decisionOSugerencia, respuesta.tasas, movimientosPorRef);
  *   const rep = reporteDiferencialBancos(filas, desde, hasta, { categoria: 'todas', soloConfirmadas, libro: respuesta.libro });
+ *   const simple = reporteSimple(filas, desde, hasta, { mismas opciones });   // versión corta para la gerencia (v1.8)
  *
  * Cómo se arma el libro de bancos (lo que esta lógica asume, visto en la muestra real):
  *  - Una compra de USDT sale del banco como UNA O VARIAS transferencias; cada una se parte en una línea con partida
@@ -1018,10 +1019,7 @@ const sumar = (xs, k) => xs.reduce((s, x) => s + (Number(x[k]) || 0), 0);
 export function reporteDiferencialBancos(filas, desde, hasta, opciones) {
   const opc = opciones || {};
   const categoria = opc.categoria || '';
-  const enRango = f => { const fe = f.op && f.op.fecha; return !fe || ((!desde || fe >= desde) && (!hasta || fe <= hasta)); };
-  let todas = (Array.isArray(filas) ? filas : []).filter(f => f && f.op && enRango(f)).map(f => datosFila(f, !!opc.soloConfirmadas));
-  if (categoria && categoria !== 'todas') todas = todas.filter(x => x.categoria === categoria);
-  todas.sort((a, b) => (a.op.fecha || '').localeCompare(b.op.fecha || '') || String(a.op.clave || '').localeCompare(String(b.op.clave || '')));
+  const todas = filasDelPeriodo(filas, desde, hasta, opc);
   const libro = opc.libro || (opc.respuesta && opc.respuesta.libro) || {};
   const fuente = 'Fuente: libro «' + (libro.titulo || 'de bancos') + '»' + (libro.leido ? ' leído el ' + leidoTexto(libro.leido) : '')
     + '; tasa BCV de la pestaña TASA; diferencial = (tasa pactada − BCV) × monto, positivo a favor de la empresa (en una compra, pagar por encima del BCV es negativo). '
@@ -1030,6 +1028,16 @@ export function reporteDiferencialBancos(filas, desde, hasta, opciones) {
   const cp = categoria === 'materia' || categoria === 'todas' ? conteoPartidas(opc.resumenPartidas, todas, desde, hasta) : null;
   if (categoria === 'todas') return reporteTodas(todas, base, fuente, !!opc.soloConfirmadas, cp);
   return reporteUnaCategoria(todas, base, fuente, categoria, !!opc.soloConfirmadas, cp);
+}
+
+/** Filas del período (y de la categoría pedida, salvo 'todas') ya normalizadas con datosFila y ordenadas por fecha. */
+function filasDelPeriodo(filas, desde, hasta, opc) {
+  const categoria = opc.categoria || '';
+  const enRango = f => { const fe = f.op && f.op.fecha; return !fe || ((!desde || fe >= desde) && (!hasta || fe <= hasta)); };
+  let todas = (Array.isArray(filas) ? filas : []).filter(f => f && f.op && enRango(f)).map(f => datosFila(f, !!opc.soloConfirmadas));
+  if (categoria && categoria !== 'todas') todas = todas.filter(x => x.categoria === categoria);
+  todas.sort((a, b) => (a.op.fecha || '').localeCompare(b.op.fecha || '') || String(a.op.clave || '').localeCompare(String(b.op.clave || '')));
+  return todas;
 }
 
 /** Pagos de materia prima y cobranzas del mes (resumenPartidas del backend) frente a los que tienen línea de diferencial. */
@@ -1169,5 +1177,97 @@ function reporteTodas(todas, base, fuente, soloConfirmadas, cp) {
     ],
     nota: fuente + ' "Resultado %" = diferencial ÷ valor al BCV (monto × BCV del día): positivo = ganancia, negativo = pérdida. Categorías según la partida de la línea principal de cada diferencial: BINANCE → USDT; EFECTIVO DOLARES → efectivo; materia prima, compras y cobros de clientes → materia prima y clientes; el resto → otros pagos. "Monto $" = USDT, dólares o factura al BCV.'
       + (cp ? ' "Pagos MP del mes" = todos los pagos de materia prima del mes según las partidas de los bancos; los que no tienen línea de diferencial se hicieron a tasa BCV.' : ''),
+  };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Reporte simple para la gerencia (v1.8)
+// ------------------------------------------------------------------------------------------------
+
+/** Nombre de cada categoría en el reporte simple, donde se presenta como «motivo» (la palabra que usa la gerencia). */
+export const MOTIVOS = { usdt: 'USDT', efectivo: 'Efectivo $', materia: 'Materia prima y clientes', otros: 'Otros pagos' };
+/** "+1,80 %" / "-0,52 %" / "0,00 %" / "—": utilidad sobre el valor al BCV, sin la palabra ganancia/pérdida (la tabla ya colorea). */
+const utilidadTxt = (difBs, baseBs) => (baseBs > 0 ? signo(difBs / baseBs * 100, 2) + ' %' : '—');
+
+/**
+ * Un motivo (o el total) del reporte simple con las mismas cuentas que statsLado: `datos` (números redondeados, para
+ * quien consuma el reporte sin pantalla), `celdas` de la tabla y `frase`. Los textos salen de los valores sin redondear,
+ * igual que en el reporte completo, para que las cifras coincidan.
+ */
+function motivoSimple(nombre, xs) {
+  const c = statsLado(xs.filter(x => x.tipo === 'COMPRA')), v = statsLado(xs.filter(x => x.tipo !== 'COMPRA')), t = statsLado(xs);
+  const pct = t.baseBs > 0 ? t.difBs / t.baseBs * 100 : null;
+  const datos = {
+    nombre, operaciones: xs.length,
+    compras: redondear(c.monto, 2), ventas: redondear(v.monto, 2),
+    difCompras: redondear(c.dif, 2), difVentas: redondear(v.dif, 2),
+    diferencial: redondear(t.dif, 2), diferencialBs: redondear(t.difBs, 2), valorBcvBs: redondear(t.baseBs, 2),
+    utilidadPct: pct === null ? null : redondear(pct, 4),
+  };
+  // "USDT: compramos $ 12.000,00 y vendimos $ 9.500,00; ganamos 1,80 % ($ 171,00)."
+  const partes = [];
+  if (c.monto > 0) partes.push('compramos ' + usd(c.monto));
+  if (v.monto > 0) partes.push('vendimos ' + usd(v.monto));
+  const que = partes.length ? partes.join(' y ') : 'sin montos en dólares';
+  const resultado = Math.abs(t.dif) < 0.005 ? 'sin ganancia ni pérdida frente al BCV'
+    : (t.dif > 0 ? 'ganamos ' : 'perdimos ') + (pct !== null ? num(Math.abs(pct), 2) + ' % (' + usd(Math.abs(t.dif)) + ')' : usd(Math.abs(t.dif)));
+  return {
+    datos, pct, difBs: t.difBs, dif: t.dif, n: xs.length,
+    celdas: [nombre, usd(c.monto), usd(v.monto), signoUsd(t.dif), utilidadTxt(t.difBs, t.baseBs)],
+    frase: nombre + ': ' + que + '; ' + resultado + '.',
+  };
+}
+
+/**
+ * Reporte simple para la gerencia: compras, ventas, diferencial y utilidad % por motivo (= categoría del diferencial:
+ * USDT, Efectivo $, Materia prima y clientes, Otros pagos) y en total, en lenguaje llano.
+ * Recibe EXACTAMENTE lo mismo que reporteDiferencialBancos (filas conciliadas del libro de bancos, período y opciones:
+ * categoria, soloConfirmadas, libro, cartera) y suma las mismas operaciones que el reporte completo. Las cuentas son
+ * las de la sección "Compras vs ventas por categoría": utilidad % = diferencial ÷ valor al BCV de lo operado
+ * (Σ monto × BCV del día); positivo = ganancia. "Ventas" incluye los pagos hechos con USDT o dólares.
+ * Devuelve la estructura genérica de los reportes ({ tipo, titulo, subtitulo, cartera, desde, hasta, kpis, secciones,
+ * nota }, la misma que pintan vistaReporte y exportarPdf) y además `datos` con los números sin formato:
+ * { motivos: [{ clave, nombre, operaciones, compras, ventas, difCompras, difVentas, diferencial, diferencialBs,
+ *   valorBcvBs, utilidadPct }], total: {...}, porRevisar } (utilidadPct null si no hay montos con tasa BCV).
+ * Solo lista los motivos con operaciones en el período.
+ */
+export function reporteSimple(filas, desde, hasta, opciones) {
+  const opc = opciones || {};
+  const categoria = opc.categoria && opc.categoria !== 'todas' ? opc.categoria : '';
+  const todas = filasDelPeriodo(filas, desde, hasta, opc);
+  const inc = todas.filter(x => x.incluida);
+  const porRevisar = todas.filter(x => x.revisar).length;
+  const claves = CATEGORIAS.map(([k]) => k);
+  inc.forEach(x => { if (!claves.includes(x.categoria)) claves.push(x.categoria); });   // categoría desconocida: su propia fila
+  const motivos = claves.map(k => ({ k, m: motivoSimple(MOTIVOS[k] || NOMBRE_CATEGORIA[k] || k, inc.filter(x => x.categoria === k)) }))
+    .filter(x => x.m.n > 0);
+  const total = motivoSimple('Total', inc);
+  const libro = opc.libro || (opc.respuesta && opc.respuesta.libro) || {};
+  const pct = total.pct;
+  const subKpi = pct === null ? 'sin compras ni ventas con monto en el período'
+    : 'por cada $ 100 movidos (al BCV) ' + (Math.abs(pct) < 0.005 ? 'no ganamos ni perdimos' : (pct > 0 ? 'ganamos ' : 'perdimos ') + usd(Math.abs(pct)));
+  const frases = motivos.map(x => x.m.frase);
+  if (motivos.length > 1) frases.push(total.frase.replace(/^Total:/, 'En total:'));
+  return {
+    tipo: 'diferencial-simple' + (categoria ? '-' + categoria : ''),
+    titulo: 'Reporte simple' + (categoria ? ' · ' + (MOTIVOS[categoria] || categoria) : ''),
+    // el código del libro ("ADM.-002") basta: en el PDF el subtítulo comparte línea con la cartera y la fecha de generación
+    subtitulo: textoRango(desde, hasta) + ' · ' + ((/ADM\.?-?\s?\d+/i.exec(libro.titulo || '') || [])[0] || libro.titulo || 'libro de bancos'),
+    cartera: opc.cartera || 'CPA BEJUMA', desde, hasta,
+    kpis: [
+      { etq: 'Utilidad general', val: total.celdas[4], clase: cl(total.difBs), sub: subKpi, grande: true },
+      { etq: 'Diferencial total', val: total.celdas[3], clase: cl(total.dif), sub: signo(total.difBs, 2) + ' Bs · ' + plural(total.n, 'operación', 'operaciones'), grande: true },
+    ],
+    secciones: [
+      { titulo: 'Por motivo', columnas: ['Motivo', 'Compras $', 'Ventas $', 'Diferencial $', 'Utilidad %'], alinear: [0],
+        filas: motivos.map(x => x.m.celdas), totales: motivos.length ? total.celdas : undefined },
+      { titulo: 'En pocas palabras', columnas: ['Resumen'], alinear: [0], filas: inc.length ? frases.map(f => [f]) : [] },
+    ],
+    nota: 'Datos del libro de bancos «' + (libro.titulo || 'de bancos') + '»' + (libro.leido ? ' leído el ' + leidoTexto(libro.leido) : '')
+      + ' (bancos, BINANCE y Efectivo $), no de lo registrado a mano en la app. Utilidad % = diferencial ÷ lo que valía lo operado al BCV'
+      + ' del día; positivo = ganancia, negativo = pérdida. "Ventas" incluye los pagos hechos con USDT o dólares.'
+      + (opc.soloConfirmadas ? ' Solo operaciones confirmadas.' : '')
+      + (porRevisar ? ' ' + plural(porRevisar, 'movimiento pendiente', 'movimientos pendientes') + ' de revisar no se cuenta' + (porRevisar === 1 ? '' : 'n') + ' (ver el reporte completo).' : ''),
+    datos: { motivos: motivos.map(x => ({ clave: x.k, ...x.m.datos })), total: total.datos, porRevisar },
   };
 }

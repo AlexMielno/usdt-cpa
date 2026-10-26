@@ -208,6 +208,19 @@ de las hojas de activo en divisas (BINANCE y Efectivo $) y de la pestaña TASA; 
   `herramientas/fixtures/bancos_muestra.json`); lógica pura en `app/src/conciliacion.js` con `npm run probar:conciliacion`.
   Especificación completa: `herramientas/fixtures/ESPEC_DIFERENCIAL_BANCOS.md`.
 
+## 4.3 Reporte simple (desde v1.8)
+
+Versión corta del diferencial desde bancos pensada para la gerencia (Reportes ▸ *Diferencial desde bancos* ▸ pestaña
+**Reporte simple**, junto a *Conciliar* y *Reporte*). Sale de **los mismos datos** que el reporte completo: las operaciones
+reconstruidas del libro de bancos «ADM.-002 BANCOS CPA» (hojas de banco, BINANCE, Efectivo $ y TASA), nunca de lo registrado
+a mano en la app, con el mismo período, chips de categoría e interruptor «Solo confirmadas». Muestra solo dos indicadores
+(**Utilidad general %** y **Diferencial total $**), una tabla *Por motivo* (USDT, Efectivo $, Materia prima y clientes,
+Otros pagos + Total) con compras $, ventas $, diferencial $ y utilidad %, y una frase por motivo en lenguaje llano
+("USDT: compramos $ 12.000,00 y vendimos $ 9.500,00; ganamos 1,80 % ($ 171,00)."). Utilidad % = el mismo "Resultado %"
+del reporte completo (diferencial ÷ valor al BCV de lo operado). Se exporta a PDF con el mismo botón. Lógica pura:
+`reporteSimple(filas, desde, hasta, opciones)` en `app/src/conciliacion.js` (mismos argumentos que
+`reporteDiferencialBancos`; devuelve además `datos` con los números sin formato).
+
 ## 5. Flujo de versiones (actualizaciones automáticas)
 
 Las versiones se publican en **GitHub Releases** del repositorio configurado en `app/www/config.js`

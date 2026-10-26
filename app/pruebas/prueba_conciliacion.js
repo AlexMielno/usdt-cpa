@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {
   prepararOperaciones, emparejar, movimientosSinPareja, tasaBcvPara, calcularFila, reporteDiferencialBancos,
-  derivarDeDiferenciales, CATEGORIAS, normalizarClave, categoriaDePartida,
+  derivarDeDiferenciales, CATEGORIAS, normalizarClave, categoriaDePartida, reporteSimple, MOTIVOS,
 } from '../src/conciliacion.js';
 import { num, signo, signoUsd, aNumero } from '../src/formato.js';
 
@@ -447,6 +447,96 @@ verificar('§6.3 reporte «todas»: 7 secciones, KPI por categoría y totales co
   const suma = CATEGORIAS.reduce((s, _, i) => s + valorTexto(kpiCat[i].val), 0);
   assert.ok(Math.abs(suma - valorTexto(rep.kpis[0].val)) <= 0.03, suma + ' vs ' + rep.kpis[0].val);
 });
+
+// v1.8 reporte simple para la gerencia
+/** Fila conciliada mínima (como la arma la pantalla) a partir de monto, total en Bs y BCV. */
+const filaSimple = (clave, fecha, categoria, tipo, usdt, totalBs, bcv, estado) => {
+  const op = { clave, fecha, categoria, usdt, lado: tipo === 'COMPRA' ? 'E' : 'S', tipoSugerido: tipo };
+  const decision = estado === 'SUGERIDA' ? { tipo, categoria, totalBs, tasaBcv: bcv, confianza: 'alta' }
+    : { tipo, categoria, totalBs, tasaBcv: bcv, estado: estado || 'CONFIRMADA', confianza: estado === 'REVISAR' ? 'baja' : undefined };
+  const calculo = calcularFila(op, decision, {}, new Map());
+  return { op, decision, calculo, estado: calculo.estado, categoria };
+};
+const sinteticas = [
+  filaSimple('A', '2026-03-02', 'usdt', 'COMPRA', 1000, 110000, 100),           // pagó 110 contra BCV 100: −$ 100
+  filaSimple('B', '2026-03-05', 'usdt', 'VENTA', 1000, 120000, 100),            // vendió a 120: +$ 200
+  filaSimple('C', '2026-03-06', 'efectivo', 'COMPRA', 500, 52500, 100),         // −$ 25
+  filaSimple('D', '2026-03-07', 'efectivo', 'VENTA', 100, 10300, 100, 'SUGERIDA'), // +$ 3, sugerida
+  filaSimple('E', '2026-03-08', 'otros', 'COMPRA', 0, 1000, 100),               // derivada sin principal: −$ 10, sin base
+  filaSimple('F', '2026-03-09', 'usdt', 'COMPRA', 300, 0, 100, 'REVISAR'),      // falta total Bs: por revisar
+  filaSimple('G', '2026-03-10', 'usdt', 'EXCLUIR', 50, 0, 100),                 // excluida
+  filaSimple('H', '2026-04-01', 'usdt', 'VENTA', 999, 199800, 100),             // fuera del período
+];
+verificar('v1.8 reporte simple (sintético): totales por motivo, utilidad % por motivo y general, signos y frases', () => {
+  const r = reporteSimple(sinteticas, '2026-03-01', '2026-03-31', { categoria: 'todas', libro: { titulo: 'ADM.-002 BANCOS CPA' } });
+  assert.equal(r.tipo, 'diferencial-simple'); assert.equal(r.titulo, 'Reporte simple');
+  assert.equal(r.subtitulo, '01/03/2026 al 31/03/2026 · ADM.-002');
+  assert.deepEqual(r.secciones.map(s => s.titulo), ['Por motivo', 'En pocas palabras']);
+  assert.deepEqual(r.secciones[0].columnas, ['Motivo', 'Compras $', 'Ventas $', 'Diferencial $', 'Utilidad %']);
+  const d = Object.fromEntries(r.datos.motivos.map(m => [m.clave, m]));
+  assert.deepEqual(Object.keys(d), ['usdt', 'efectivo', 'otros'], 'solo motivos con operaciones, en el orden de CATEGORIAS');
+  assert.equal(d.usdt.nombre, MOTIVOS.usdt);
+  assert.deepEqual([d.usdt.compras, d.usdt.ventas, d.usdt.difCompras, d.usdt.difVentas, d.usdt.diferencial, d.usdt.utilidadPct], [1000, 1000, -100, 200, 100, 5]);
+  assert.deepEqual([d.efectivo.compras, d.efectivo.ventas, d.efectivo.diferencial], [500, 100, -22]);
+  assert.ok(Math.abs(d.efectivo.utilidadPct - (-2200 / 60000 * 100)) < 1e-4, d.efectivo.utilidadPct);
+  assert.deepEqual([d.otros.compras, d.otros.diferencial, d.otros.utilidadPct], [0, -10, null]);
+  const t = r.datos.total;
+  assert.deepEqual([t.operaciones, t.compras, t.ventas, t.diferencial, t.diferencialBs, t.valorBcvBs], [5, 1500, 1100, 68, 6800, 260000]);
+  assert.ok(Math.abs(t.utilidadPct - 6800 / 260000 * 100) < 1e-4, t.utilidadPct);
+  assert.equal(r.datos.porRevisar, 1);
+  // tabla y KPIs
+  assert.deepEqual(r.secciones[0].filas[0], ['USDT', '$ 1.000,00', '$ 1.000,00', '+$ 100,00', '+5,00 %']);
+  assert.deepEqual(r.secciones[0].filas[1], ['Efectivo $', '$ 500,00', '$ 100,00', '-$ 22,00', '-3,67 %']);
+  assert.deepEqual(r.secciones[0].filas[2], ['Otros pagos', '$ 0,00', '$ 0,00', '-$ 10,00', '—']);
+  assert.deepEqual(r.secciones[0].totales, ['Total', '$ 1.500,00', '$ 1.100,00', '+$ 68,00', '+2,62 %']);
+  assert.equal(r.kpis[0].etq, 'Utilidad general'); assert.equal(r.kpis[0].val, '+2,62 %'); assert.equal(r.kpis[0].clase, 'positivo');
+  assert.equal(r.kpis[0].sub, 'por cada $ 100 movidos (al BCV) ganamos $ 2,62');
+  assert.equal(r.kpis[1].val, '+$ 68,00'); assert.ok(r.kpis[1].sub.startsWith('+6.800,00 Bs'), r.kpis[1].sub);
+  // frases en lenguaje llano: ganamos / perdimos según el signo
+  assert.deepEqual(r.secciones[1].filas.map(f => f[0]), [
+    'USDT: compramos $ 1.000,00 y vendimos $ 1.000,00; ganamos 5,00 % ($ 100,00).',
+    'Efectivo $: compramos $ 500,00 y vendimos $ 100,00; perdimos 3,67 % ($ 22,00).',
+    'Otros pagos: sin montos en dólares; perdimos $ 10,00.',
+    'En total: compramos $ 1.500,00 y vendimos $ 1.100,00; ganamos 2,62 % ($ 68,00).',
+  ]);
+  assert.ok(/1 movimiento pendiente de revisar no se cuenta/.test(r.nota) && /ADM\.-002/.test(r.nota), r.nota);
+  // el completo suma lo mismo (mismo diferencial neto y mismo resultado %)
+  const completo = reporteDiferencialBancos(sinteticas, '2026-03-01', '2026-03-31', { categoria: 'todas' });
+  assert.equal(completo.kpis[0].val, r.kpis[1].val);
+});
+verificar('v1.8 reporte simple: solo confirmadas, filtro de categoría, pérdida general y período vacío', () => {
+  const solo = reporteSimple(sinteticas, '2026-03-01', '2026-03-31', { categoria: 'todas', soloConfirmadas: true });
+  const e = solo.datos.motivos.find(m => m.clave === 'efectivo');
+  assert.deepEqual([e.ventas, e.diferencial, e.utilidadPct], [0, -25, -5], 'la venta sugerida no entra');
+  assert.ok(/Solo operaciones confirmadas/.test(solo.nota));
+  const usdt = reporteSimple(sinteticas, '2026-03-01', '2026-03-31', { categoria: 'usdt' });
+  assert.equal(usdt.tipo, 'diferencial-simple-usdt'); assert.equal(usdt.titulo, 'Reporte simple · USDT');
+  assert.deepEqual(usdt.datos.motivos.map(m => m.clave), ['usdt']);
+  assert.equal(usdt.secciones[1].filas.length, 1, 'con un solo motivo no se repite la frase del total');
+  const perdida = reporteSimple([sinteticas[0], sinteticas[2]], '', '', {});
+  assert.equal(perdida.kpis[0].val, '-8,33 %'); assert.equal(perdida.kpis[0].clase, 'negativo');
+  assert.equal(perdida.kpis[0].sub, 'por cada $ 100 movidos (al BCV) perdimos $ 8,33');
+  assert.equal(perdida.kpis[1].val, '-$ 125,00');
+  const vacio = reporteSimple([], '2026-03-01', '2026-03-31', {});
+  assert.deepEqual(vacio.secciones.map(s => s.filas.length), [0, 0]); assert.equal(vacio.secciones[0].totales, undefined);
+  assert.equal(vacio.kpis[0].val, '—'); assert.equal(vacio.datos.total.utilidadPct, null);
+});
+verificar('v1.8 reporte simple con la muestra real: cuadra con "Compras vs ventas por categoría" del reporte completo', () => {
+  const rep = reporteDiferencialBancos(filas, '', '', { categoria: 'todas', libro: resp.libro });
+  const comp = rep.secciones.find(s => s.titulo === 'Compras vs ventas por categoría');
+  const simple = reporteSimple(filas, '', '', { categoria: 'todas', libro: resp.libro });
+  const sinPalabra = t => t.replace(/ (ganancia|pérdida)$/, '');
+  simple.datos.motivos.forEach((m, i) => {
+    const iCat = CATEGORIAS.findIndex(([k]) => k === m.clave), f = comp.filas[iCat], s = simple.secciones[0].filas[i];
+    assert.deepEqual([s[1], s[2], s[3], s[4]], [f[1], f[4], f[7], sinPalabra(f[8])], m.clave);
+  });
+  const ct = comp.totales, st = simple.secciones[0].totales;
+  assert.deepEqual([st[1], st[2], st[3], st[4]], [ct[1], ct[4], ct[7], sinPalabra(ct[8])], 'total');
+  assert.equal(simple.kpis[1].val, rep.kpis[0].val, 'diferencial total = diferencial neto total del completo');
+  assert.equal(simple.kpis[0].val, sinPalabra(rep.kpis.find(k => k.etq === 'Resultado neto %').val), 'utilidad general = resultado neto %');
+  const suma = simple.datos.motivos.reduce((s, m) => s + m.diferencial, 0);
+  assert.ok(Math.abs(suma - simple.datos.total.diferencial) <= 0.03, suma + ' vs ' + simple.datos.total.diferencial);
+});
 verificar('decisiones guardadas: conservan sus refs, nadie más las usa; clave antigua sin prefijo = BINANCE', () => {
   assert.equal(normalizarClave('2026-01-03|E|2591.55|#1'), 'BINANCE|2026-01-03|E|2591.55|#1');
   assert.equal(normalizarClave('DIF|MERCANTIL|2026-01-03|25863.00|#1'), 'DIF|MERCANTIL|2026-01-03|25863.00|#1');
@@ -493,6 +583,11 @@ repTodas.kpis.forEach(k => console.log('  ' + k.etq + ': ' + k.val + (k.sub ? ' 
 tabla(repTodas.secciones[0]);
 console.log('');
 tabla(repTodas.secciones[1]);
+const repSimple = reporteSimple(filas, '', '', { categoria: 'todas', libro: resp.libro });
+console.log('\n== «' + repSimple.titulo + '» · ' + repSimple.subtitulo);
+repSimple.kpis.forEach(k => console.log('  ' + k.etq + ': ' + k.val + (k.sub ? '  (' + k.sub + ')' : '')));
+tabla(repSimple.secciones[0]);
+repSimple.secciones[1].filas.forEach(f => console.log('  · ' + f[0]));
 
 const repMat = reporteDiferencialBancos(filas, '', '', { categoria: 'materia', libro: resp.libro, resumenPartidas: resp.resumenPartidas });
 console.log('\n== Reporte «' + repMat.titulo + '» (con resumenPartidas del conversor)');
