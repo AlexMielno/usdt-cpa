@@ -1186,8 +1186,13 @@ function reporteTodas(todas, base, fuente, soloConfirmadas, cp) {
 
 /** Nombre de cada categoría en el reporte simple, donde se presenta como «motivo» (la palabra que usa la gerencia). */
 export const MOTIVOS = { usdt: 'USDT', efectivo: 'Efectivo $', materia: 'Materia prima y clientes', otros: 'Otros pagos' };
+/** Signo de un valor tal como se lee con 2 decimales: 0 si se muestra como 0,00 (así nunca aparece "-0,00" en rojo). */
+const signoVisible = v => (v === null || Math.abs(v) < 0.005 ? 0 : Math.sign(v));
 /** "+1,80 %" / "-0,52 %" / "0,00 %" / "—": utilidad sobre el valor al BCV, sin la palabra ganancia/pérdida (la tabla ya colorea). */
-const utilidadTxt = (difBs, baseBs) => (baseBs > 0 ? signo(difBs / baseBs * 100, 2) + ' %' : '—');
+const utilidadTxt = p => (p === null ? '—' : signoVisible(p) ? signo(p, 2) + ' %' : '0,00 %');
+/** "+$ 171,00" / "-$ 22,00" / "$ 0,00". */
+const difUsdTxt = d => (signoVisible(d) ? signoUsd(d) : signoUsd(0));
+const claseSigno = s => (s > 0 ? 'positivo' : s < 0 ? 'negativo' : 'neutro');
 
 /**
  * Un motivo (o el total) del reporte simple con las mismas cuentas que statsLado: `datos` (números redondeados, para
@@ -1209,11 +1214,17 @@ function motivoSimple(nombre, xs) {
   if (c.monto > 0) partes.push('compramos ' + usd(c.monto));
   if (v.monto > 0) partes.push('vendimos ' + usd(v.monto));
   const que = partes.length ? partes.join(' y ') : 'sin montos en dólares';
-  const resultado = Math.abs(t.dif) < 0.005 ? 'sin ganancia ni pérdida frente al BCV'
-    : (t.dif > 0 ? 'ganamos ' : 'perdimos ') + (pct !== null ? num(Math.abs(pct), 2) + ' % (' + usd(Math.abs(t.dif)) + ')' : usd(Math.abs(t.dif)));
+  // El diferencial $ suma cada operación a su BCV del día y el % pondera en bolívares (igual que el "Resultado %" del
+  // reporte completo): si en el período la tasa BCV cambió mucho, los dos pueden quedar con signo distinto. En ese
+  // caso la frase no dice "ganamos" ni "perdimos": muestra ambos números.
+  const sD = signoVisible(t.dif), sP = signoVisible(pct);
+  let resultado;
+  if (!sD && !sP) resultado = 'sin ganancia ni pérdida frente al BCV';
+  else if (sD && sP && sD !== sP) resultado = 'resultado mixto: ' + difUsdTxt(t.dif) + ' en dólares, pero ' + utilidadTxt(pct) + ' sobre lo que valía lo operado al BCV (la tasa BCV cambió mucho en el período; conviene verlo mes por mes)';
+  else resultado = ((sD || sP) > 0 ? 'ganamos ' : 'perdimos ') + (sP ? num(Math.abs(pct), 2) + ' % (' + usd(Math.abs(t.dif)) + ')' : usd(Math.abs(t.dif)));
   return {
     datos, pct, difBs: t.difBs, dif: t.dif, n: xs.length,
-    celdas: [nombre, usd(c.monto), usd(v.monto), signoUsd(t.dif), utilidadTxt(t.difBs, t.baseBs)],
+    celdas: [nombre, usd(c.monto), usd(v.monto), difUsdTxt(t.dif), utilidadTxt(pct)],
     frase: nombre + ': ' + que + '; ' + resultado + '.',
   };
 }
@@ -1224,7 +1235,9 @@ function motivoSimple(nombre, xs) {
  * Recibe EXACTAMENTE lo mismo que reporteDiferencialBancos (filas conciliadas del libro de bancos, período y opciones:
  * categoria, soloConfirmadas, libro, cartera) y suma las mismas operaciones que el reporte completo. Las cuentas son
  * las de la sección "Compras vs ventas por categoría": utilidad % = diferencial ÷ valor al BCV de lo operado
- * (Σ monto × BCV del día); positivo = ganancia. "Ventas" incluye los pagos hechos con USDT o dólares.
+ * (Σ monto × BCV del día); positivo = ganancia. "Compras" = tipo COMPRA (dólares comprados con bolívares o facturas en
+ * dólares pagadas en bolívares); "ventas" = VENTA y PAGO (dólares vendidos o cobrados en bolívares, pagos con USDT).
+ * NUNCA usa las operaciones registradas a mano en la app (BD_USDT): solo las filas del libro de bancos.
  * Devuelve la estructura genérica de los reportes ({ tipo, titulo, subtitulo, cartera, desde, hasta, kpis, secciones,
  * nota }, la misma que pintan vistaReporte y exportarPdf) y además `datos` con los números sin formato:
  * { motivos: [{ clave, nombre, operaciones, compras, ventas, difCompras, difVentas, diferencial, diferencialBs,
@@ -1243,31 +1256,39 @@ export function reporteSimple(filas, desde, hasta, opciones) {
     .filter(x => x.m.n > 0);
   const total = motivoSimple('Total', inc);
   const libro = opc.libro || (opc.respuesta && opc.respuesta.libro) || {};
-  const pct = total.pct;
+  const pct = total.pct, sP = signoVisible(pct);
   const subKpi = pct === null ? 'sin compras ni ventas con monto en el período'
-    : 'por cada $ 100 movidos (al BCV) ' + (Math.abs(pct) < 0.005 ? 'no ganamos ni perdimos' : (pct > 0 ? 'ganamos ' : 'perdimos ') + usd(Math.abs(pct)));
+    : 'por cada $ 100 movidos (al BCV) ' + (!sP ? 'no ganamos ni perdimos' : (sP > 0 ? 'ganamos ' : 'perdimos ') + usd(Math.abs(pct)));
   const frases = motivos.map(x => x.m.frase);
   if (motivos.length > 1) frases.push(total.frase.replace(/^Total:/, 'En total:'));
+  // sin confirmar = sugerencias automáticas que quedan fuera con «Solo confirmadas»; el resto, por revisar de verdad
+  const sinConfirmar = todas.filter(x => x.revisar && x.estado === 'SUGERIDA').length, pendientes = porRevisar - sinConfirmar;
+  const fuera = [pendientes ? plural(pendientes, 'operación por revisar', 'operaciones por revisar') : '',
+    sinConfirmar ? plural(sinConfirmar, 'sugerida sin confirmar', 'sugeridas sin confirmar') : ''].filter(Boolean);
   return {
     tipo: 'diferencial-simple' + (categoria ? '-' + categoria : ''),
-    titulo: 'Reporte simple' + (categoria ? ' · ' + (MOTIVOS[categoria] || categoria) : ''),
+    // «diferencial cambiario» en el título: la utilidad es la del cambio frente al BCV, no la de la empresa
+    titulo: 'Reporte simple · diferencial cambiario' + (categoria ? ' · ' + (MOTIVOS[categoria] || categoria) : ''),
     // el código del libro ("ADM.-002") basta: en el PDF el subtítulo comparte línea con la cartera y la fecha de generación
     subtitulo: textoRango(desde, hasta) + ' · ' + ((/ADM\.?-?\s?\d+/i.exec(libro.titulo || '') || [])[0] || libro.titulo || 'libro de bancos'),
     cartera: opc.cartera || 'CPA BEJUMA', desde, hasta,
     kpis: [
-      { etq: 'Utilidad general', val: total.celdas[4], clase: cl(total.difBs), sub: subKpi, grande: true },
-      { etq: 'Diferencial total', val: total.celdas[3], clase: cl(total.dif), sub: signo(total.difBs, 2) + ' Bs · ' + plural(total.n, 'operación', 'operaciones'), grande: true },
+      { etq: 'Utilidad general', val: total.celdas[4], clase: claseSigno(sP), sub: subKpi, grande: true },
+      { etq: 'Diferencial total', val: total.celdas[3], clase: claseSigno(signoVisible(total.dif)), sub: signo(total.difBs, 2) + ' Bs · ' + plural(total.n, 'operación', 'operaciones'), grande: true },
     ],
     secciones: [
       { titulo: 'Por motivo', columnas: ['Motivo', 'Compras $', 'Ventas $', 'Diferencial $', 'Utilidad %'], alinear: [0],
         filas: motivos.map(x => x.m.celdas), totales: motivos.length ? total.celdas : undefined },
       { titulo: 'En pocas palabras', columnas: ['Resumen'], alinear: [0], filas: inc.length ? frases.map(f => [f]) : [] },
     ],
-    nota: 'Datos del libro de bancos «' + (libro.titulo || 'de bancos') + '»' + (libro.leido ? ' leído el ' + leidoTexto(libro.leido) : '')
-      + ' (bancos, BINANCE y Efectivo $), no de lo registrado a mano en la app. Utilidad % = diferencial ÷ lo que valía lo operado al BCV'
-      + ' del día; positivo = ganancia, negativo = pérdida. "Ventas" incluye los pagos hechos con USDT o dólares.'
-      + (opc.soloConfirmadas ? ' Solo operaciones confirmadas.' : '')
-      + (porRevisar ? ' ' + plural(porRevisar, 'movimiento pendiente', 'movimientos pendientes') + ' de revisar no se cuenta' + (porRevisar === 1 ? '' : 'n') + ' (ver el reporte completo).' : ''),
+    nota: 'Fuente: movimientos bancarios conciliados del libro ' + (libro.titulo ? '«' + libro.titulo + '»' : 'de bancos')
+      + (libro.leido ? ' leído el ' + leidoTexto(libro.leido) : '')
+      + ' (hojas de banco, BINANCE, Efectivo $ y tasa BCV de la pestaña TASA); nunca las operaciones registradas a mano en la app.'
+      + ' Compras = dólares comprados con bolívares (USDT, efectivo) o facturas en dólares pagadas en bolívares (proveedores, sueldos y otros pagos);'
+      + ' ventas = dólares vendidos o cobrados en bolívares y pagos hechos con USDT o dólares.'
+      + ' Utilidad % = diferencial ÷ lo que valía lo operado al BCV del día; positivo = ganancia, negativo = pérdida.'
+      + (opc.soloConfirmadas ? ' Solo operaciones confirmadas.' : ' Incluye operaciones confirmadas y las emparejadas automáticamente (confianza alta o media) aún sin confirmar.')
+      + (fuera.length ? ' Quedan fuera (ver el reporte completo): ' + fuera.join(' y ') + '.' : ''),
     datos: { motivos: motivos.map(x => ({ clave: x.k, ...x.m.datos })), total: total.datos, porRevisar },
   };
 }

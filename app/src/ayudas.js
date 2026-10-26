@@ -135,7 +135,7 @@ export const AYUDAS = {
   },
   reporteSimple: {
     titulo: 'Reporte simple',
-    texto: 'Versión corta del reporte para la gerencia, con los mismos datos del libro de bancos, el mismo período y los mismos filtros que el reporte completo. Por cada motivo (USDT, Efectivo $, Materia prima y clientes, Otros pagos) muestra cuánto se compró, cuánto se vendió, el diferencial en dólares y la utilidad %, y abajo el total. Utilidad % = diferencial ÷ lo que valía lo operado al BCV del día: positivo (verde) = ganancia, negativo (rojo) = pérdida. "Exportar a PDF" genera esta misma página.',
+    texto: 'Versión corta del diferencial cambiario para la gerencia, con los mismos datos, el mismo período y los mismos filtros que el reporte completo. Los datos salen siempre de los movimientos conciliados del libro de bancos (ADM.-002), nunca de las operaciones registradas a mano en la app. Por cada motivo (USDT, Efectivo $, Materia prima y clientes, Otros pagos) muestra cuánto se compró, cuánto se vendió, el diferencial en dólares y la utilidad %, y abajo el total. Compras = dólares comprados con bolívares o facturas en dólares pagadas en bolívares; ventas = dólares vendidos o cobrados en bolívares y pagos hechos con USDT. Utilidad % = diferencial ÷ lo que valía lo operado al BCV del día: positivo (verde) = ganancia, negativo (rojo) = pérdida. Es la ganancia o pérdida del cambio frente al BCV, no la utilidad de la empresa. "Exportar a PDF" genera esta misma página.',
     ejemplos: ['Utilidad general +1,80 % = por cada $ 100 movidos al BCV la empresa ganó $ 1,80.', 'Para la reunión de gerencia: Mes anterior → Reporte simple → Exportar a PDF.'],
   },
   emparejar: {

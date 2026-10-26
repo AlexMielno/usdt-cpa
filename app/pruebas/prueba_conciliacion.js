@@ -469,7 +469,7 @@ const sinteticas = [
 ];
 verificar('v1.8 reporte simple (sintético): totales por motivo, utilidad % por motivo y general, signos y frases', () => {
   const r = reporteSimple(sinteticas, '2026-03-01', '2026-03-31', { categoria: 'todas', libro: { titulo: 'ADM.-002 BANCOS CPA' } });
-  assert.equal(r.tipo, 'diferencial-simple'); assert.equal(r.titulo, 'Reporte simple');
+  assert.equal(r.tipo, 'diferencial-simple'); assert.equal(r.titulo, 'Reporte simple · diferencial cambiario');
   assert.equal(r.subtitulo, '01/03/2026 al 31/03/2026 · ADM.-002');
   assert.deepEqual(r.secciones.map(s => s.titulo), ['Por motivo', 'En pocas palabras']);
   assert.deepEqual(r.secciones[0].columnas, ['Motivo', 'Compras $', 'Ventas $', 'Diferencial $', 'Utilidad %']);
@@ -499,18 +499,45 @@ verificar('v1.8 reporte simple (sintético): totales por motivo, utilidad % por 
     'Otros pagos: sin montos en dólares; perdimos $ 10,00.',
     'En total: compramos $ 1.500,00 y vendimos $ 1.100,00; ganamos 2,62 % ($ 68,00).',
   ]);
-  assert.ok(/1 movimiento pendiente de revisar no se cuenta/.test(r.nota) && /ADM\.-002/.test(r.nota), r.nota);
+  // la fuente es el libro de bancos (movimientos conciliados), nunca lo registrado a mano en la app
+  assert.ok(/^Fuente: movimientos bancarios conciliados del libro «ADM\.-002 BANCOS CPA»/.test(r.nota), r.nota);
+  assert.ok(/nunca las operaciones registradas a mano en la app/.test(r.nota), r.nota);
+  assert.ok(/Incluye operaciones confirmadas y las emparejadas automáticamente/.test(r.nota), r.nota);
+  assert.ok(/Quedan fuera \(ver el reporte completo\): 1 operación por revisar\.$/.test(r.nota), r.nota);
   // el completo suma lo mismo (mismo diferencial neto y mismo resultado %)
   const completo = reporteDiferencialBancos(sinteticas, '2026-03-01', '2026-03-31', { categoria: 'todas' });
   assert.equal(completo.kpis[0].val, r.kpis[1].val);
+  assert.equal(completo.kpis[1].val.replace(/ (ganancia|pérdida)$/, ''), r.kpis[0].val);
+});
+verificar('v1.8 reporte simple: valores que redondean a cero y diferencial $ y % con signo distinto', () => {
+  // −0,01 Bs (−$ 0,0001, −0,0025 %): se lee "$ 0,00" y "0,00 %" (no "-0,00" en rojo) y la frase no dice ganamos ni perdimos
+  const casiCero = reporteSimple([
+    filaSimple('Z1', '2026-03-02', 'usdt', 'COMPRA', 2, 200.60, 100),
+    filaSimple('Z2', '2026-03-03', 'usdt', 'VENTA', 2, 200.59, 100),
+  ], '', '', {});
+  assert.ok(casiCero.datos.total.diferencialBs < 0 && casiCero.datos.total.utilidadPct < 0, JSON.stringify(casiCero.datos.total));
+  assert.deepEqual(casiCero.secciones[0].filas[0], ['USDT', '$ 2,00', '$ 2,00', '$ 0,00', '0,00 %']);
+  assert.equal(casiCero.kpis[0].clase, 'neutro'); assert.equal(casiCero.kpis[1].clase, 'neutro');
+  assert.equal(casiCero.kpis[0].sub, 'por cada $ 100 movidos (al BCV) no ganamos ni perdimos');
+  assert.equal(casiCero.secciones[1].filas[0][0], 'USDT: compramos $ 2,00 y vendimos $ 2,00; sin ganancia ni pérdida frente al BCV.');
+  // compra a BCV 50 (−$ 10 = −500 Bs) y venta a BCV 150 (+$ 4 = +600 Bs): en $ se pierde, ponderado en Bs se gana
+  const mixto = reporteSimple([
+    filaSimple('M1', '2026-01-05', 'usdt', 'COMPRA', 100, 5500, 50),
+    filaSimple('M2', '2026-09-05', 'usdt', 'VENTA', 100, 15600, 150),
+  ], '', '', {});
+  const fm = mixto.secciones[0].filas[0];
+  assert.deepEqual([fm[3], fm[4]], ['-$ 6,00', '+0,50 %']);
+  assert.equal(mixto.secciones[1].filas[0][0], 'USDT: compramos $ 100,00 y vendimos $ 100,00; resultado mixto: -$ 6,00 en dólares, pero +0,50 % sobre lo que valía lo operado al BCV (la tasa BCV cambió mucho en el período; conviene verlo mes por mes).');
 });
 verificar('v1.8 reporte simple: solo confirmadas, filtro de categoría, pérdida general y período vacío', () => {
   const solo = reporteSimple(sinteticas, '2026-03-01', '2026-03-31', { categoria: 'todas', soloConfirmadas: true });
   const e = solo.datos.motivos.find(m => m.clave === 'efectivo');
   assert.deepEqual([e.ventas, e.diferencial, e.utilidadPct], [0, -25, -5], 'la venta sugerida no entra');
-  assert.ok(/Solo operaciones confirmadas/.test(solo.nota));
+  assert.ok(/Solo operaciones confirmadas\./.test(solo.nota), solo.nota);
+  assert.ok(/Quedan fuera \(ver el reporte completo\): 1 operación por revisar y 1 sugerida sin confirmar\.$/.test(solo.nota), solo.nota);
+  assert.equal(solo.datos.porRevisar, 2);
   const usdt = reporteSimple(sinteticas, '2026-03-01', '2026-03-31', { categoria: 'usdt' });
-  assert.equal(usdt.tipo, 'diferencial-simple-usdt'); assert.equal(usdt.titulo, 'Reporte simple · USDT');
+  assert.equal(usdt.tipo, 'diferencial-simple-usdt'); assert.equal(usdt.titulo, 'Reporte simple · diferencial cambiario · USDT');
   assert.deepEqual(usdt.datos.motivos.map(m => m.clave), ['usdt']);
   assert.equal(usdt.secciones[1].filas.length, 1, 'con un solo motivo no se repite la frase del total');
   const perdida = reporteSimple([sinteticas[0], sinteticas[2]], '', '', {});

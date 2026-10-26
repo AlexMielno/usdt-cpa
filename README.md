@@ -211,15 +211,21 @@ de las hojas de activo en divisas (BINANCE y Efectivo $) y de la pestaña TASA; 
 ## 4.3 Reporte simple (desde v1.8)
 
 Versión corta del diferencial desde bancos pensada para la gerencia (Reportes ▸ *Diferencial desde bancos* ▸ pestaña
-**Reporte simple**, junto a *Conciliar* y *Reporte*). Sale de **los mismos datos** que el reporte completo: las operaciones
-reconstruidas del libro de bancos «ADM.-002 BANCOS CPA» (hojas de banco, BINANCE, Efectivo $ y TASA), nunca de lo registrado
-a mano en la app, con el mismo período, chips de categoría e interruptor «Solo confirmadas». Muestra solo dos indicadores
-(**Utilidad general %** y **Diferencial total $**), una tabla *Por motivo* (USDT, Efectivo $, Materia prima y clientes,
-Otros pagos + Total) con compras $, ventas $, diferencial $ y utilidad %, y una frase por motivo en lenguaje llano
-("USDT: compramos $ 12.000,00 y vendimos $ 9.500,00; ganamos 1,80 % ($ 171,00)."). Utilidad % = el mismo "Resultado %"
-del reporte completo (diferencial ÷ valor al BCV de lo operado). Se exporta a PDF con el mismo botón. Lógica pura:
-`reporteSimple(filas, desde, hasta, opciones)` en `app/src/conciliacion.js` (mismos argumentos que
-`reporteDiferencialBancos`; devuelve además `datos` con los números sin formato).
+**Reporte simple**, junto a *Conciliar* y *Reporte*). Sale de **los mismos datos** que el reporte completo: los
+**movimientos bancarios conciliados** del libro de bancos «ADM.-002 BANCOS CPA» (hojas de banco, BINANCE, Efectivo $ y
+TASA), **nunca** de las operaciones registradas a mano en la app (hoja `BD_USDT`), con el mismo período, chips de
+categoría e interruptor «Solo confirmadas». Muestra solo dos indicadores (**Utilidad general %** y **Diferencial total $**),
+una tabla *Por motivo* (USDT, Efectivo $, Materia prima y clientes, Otros pagos + Total) con compras $, ventas $,
+diferencial $ y utilidad %, y una frase por motivo en lenguaje llano ("USDT: compramos $ 12.000,00 y vendimos
+$ 9.500,00; ganamos 1,80 % ($ 171,00)."). Compras = tipo COMPRA (dólares comprados con bolívares o facturas en dólares
+pagadas en bolívares); ventas = VENTA y PAGO (dólares vendidos o cobrados en bolívares, pagos con USDT).
+Utilidad % = el mismo "Resultado %" del reporte completo (diferencial ÷ valor al BCV de lo operado, ponderado en
+bolívares como el "Resultado neto %"); es la ganancia o pérdida del cambio frente al BCV, no la utilidad de la empresa.
+Si en un período largo la tasa BCV cambió mucho, el diferencial $ (cada operación a su BCV del día) y el % pueden salir
+con signo distinto: la frase lo dice ("resultado mixto") en vez de afirmar que se ganó o se perdió. La nota al pie indica
+la fuente, si incluye sugerencias sin confirmar y cuántas operaciones quedaron fuera por revisar. Se exporta a PDF con el
+mismo botón. Lógica pura: `reporteSimple(filas, desde, hasta, opciones)` en `app/src/conciliacion.js` (mismos
+argumentos que `reporteDiferencialBancos`; devuelve además `datos` con los números sin formato).
 
 ## 5. Flujo de versiones (actualizaciones automáticas)
 
@@ -239,8 +245,7 @@ Cómo publicar una versión (una vez creado el repositorio en GitHub, público p
 descargar las releases sin token):
 
 ```powershell
-cd "C:
-epositorios\Compra Venta USDT"
+cd "C:\repositorios\Compra Venta USDT"
 git init; git add .; git commit -m "USDT CPA"          # solo la primera vez
 gh repo create usdt-cpa --public --source . --push     # solo la primera vez (crea AlexMielno/usdt-cpa)
 # secretos para firmar el APK en la nube (una vez): ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASS, ANDROID_KEY_ALIAS, ANDROID_KEY_PASS
