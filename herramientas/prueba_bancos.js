@@ -101,7 +101,7 @@ function esperadoDeMuestra() {
       if (!(typeof f[0] === 'number' && f[0] >= 46023 && f[0] <= 46053)) return;
       const p = String(f[5]).toUpperCase();
       if (/MATERIA PRIMA|COMPRAS|INVENTARIO/.test(p) && num(f[8]) > 0) { materiaEnero.n++; materiaEnero.bs += num(f[8]); }
-      if (/CUENTAS POR COBRAR COMERCIALES|VENTAS|ANTICIPO (DE )?CLIENTES/.test(p) && num(f[7]) > 0) { cobranzasEnero.n++; cobranzasEnero.bs += num(f[7]); }
+      if (/CUENTAS POR COBRAR COMERCIALES|VENTAS|ANTICIPO (DE )?CLIENTES|TRANSFERENCIAS? SIN RECONOCER/.test(p) && num(f[7]) > 0) { cobranzasEnero.n++; cobranzasEnero.bs += num(f[7]); }
     });
   });
   return {

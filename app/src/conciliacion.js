@@ -157,14 +157,14 @@ function noEsPrincipal(partida, bancos) {
 /**
  * Categoría del diferencial según la partida de la línea principal (§6.1):
  * BINANCE → usdt; EFECTIVO DOLARES → efectivo; materia prima, compras, inventario, cuentas por cobrar comerciales,
- * ventas y anticipos de clientes → materia; cualquier otra → otros.
+ * ventas, anticipos de clientes y transferencias sin reconocer (cobros sin liquidar, desde el 08/12/2026) → materia; cualquier otra → otros.
  */
 export function categoriaDePartida(partida) {
   const p = normalizar(partida);
   if (!p) return 'otros';
   if (/BINANCE|USDT|USTD/.test(p)) return 'usdt';
   if (/EFECTIVO (DOLARES|\$|USD)/.test(p)) return 'efectivo';
-  if (/MATERIA|^COMPRAS?\b|INVENTARIO|CUENTAS POR COBRAR COMERCIAL|^CXC COMERCIAL|^VENTAS?\b|ANTICIPOS? (DE )?CLIENTES?/.test(p)) return 'materia';
+  if (/MATERIA|^COMPRAS?\b|INVENTARIO|CUENTAS POR COBRAR COMERCIAL|^CXC COMERCIAL|^VENTAS?\b|ANTICIPOS? (DE )?CLIENTES?|TRANSFERENCIAS? SIN RECONOCER/.test(p)) return 'materia';
   return 'otros';
 }
 function categoriaDeHoja(hoja) { return /EFECTIVO/.test(normalizar(hoja)) ? 'efectivo' : 'usdt'; }

@@ -189,12 +189,13 @@ function leerBancosDelLibro_(datos) {
 
 // Partidas que dan contexto al reporte de materia prima (ver acumularResumenPartidas_)
 const RE_MATERIA_COMPRAS_BANCOS = /MATERIA PRIMA|COMPRAS|INVENTARIO/;
-const RE_COBRANZAS_BANCOS = /CUENTAS POR COBRAR COMERCIALES|VENTAS|ANTICIPO (DE )?CLIENTES/;
+// 08/12/2026: en ADM.-002 los cobros sin liquidar pasaron de ANTICIPO CLIENTES a TRANSFERENCIAS SIN RECONOCER (se aceptan los dos)
+const RE_COBRANZAS_BANCOS = /CUENTAS POR COBRAR COMERCIALES|VENTAS|ANTICIPO (DE )?CLIENTES|TRANSFERENCIAS? SIN RECONOCER/;
 
 /**
  * Suma una línea de banco al resumen mensual si corresponde:
  *   materiaCompras = HABER > 0 con partida MATERIA PRIMA / COMPRAS / INVENTARIO   (usd = HABER $)
- *   cobranzas      = DEBE > 0 con partida CUENTAS POR COBRAR COMERCIALES / VENTAS / ANTICIPO CLIENTES (usd = DEBE $)
+ *   cobranzas      = DEBE > 0 con partida CUENTAS POR COBRAR COMERCIALES / VENTAS / ANTICIPO CLIENTES / TRANSFERENCIAS SIN RECONOCER (usd = DEBE $)
  * fechaIso() se llama solo si la partida y el monto califican (la fecha se parsea una vez por fila, con caché).
  */
 function acumularResumenPartidas_(resumen, f, fechaIso) {

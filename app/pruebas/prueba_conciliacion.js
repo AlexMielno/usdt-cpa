@@ -112,7 +112,7 @@ function convertirFixture(fx, { desde = '', hasta = '' } = {}) {
       if (!x || !x.fecha || !enRango(x.fecha)) return;
       const p = norm(x.r[5]), debe = numeroCelda(x.r[7]), haber = numeroCelda(x.r[8]);
       if (haber > 0 && /MATERIA PRIMA|\bCOMPRAS\b|INVENTARIO/.test(p)) sumarPartida(x.fecha.slice(0, 7), 'materiaCompras', haber, numeroCelda(x.r[14]));
-      if (debe > 0 && /CUENTAS POR COBRAR COMERCIAL|\bVENTAS\b|ANTICIPO CLIENTES/.test(p)) sumarPartida(x.fecha.slice(0, 7), 'cobranzas', debe, numeroCelda(x.r[13]));
+      if (debe > 0 && /CUENTAS POR COBRAR COMERCIAL|\bVENTAS\b|ANTICIPO CLIENTES|TRANSFERENCIAS? SIN RECONOCER/.test(p)) sumarPartida(x.fecha.slice(0, 7), 'cobranzas', debe, numeroCelda(x.r[13]));
     });
     const clases = filas.map(x => (x ? claseLinea(x.r) : ''));
     const nroDe = x => String(x.r[1] === undefined || x.r[1] === null ? '' : x.r[1]).replace(/\s+/g, '');
